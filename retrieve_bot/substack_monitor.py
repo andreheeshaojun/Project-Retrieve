@@ -72,7 +72,8 @@ def _resolve_publication_url(profile_url: str) -> str:
 
 def fetch_recent_posts_raw(newsletter_url: str, limit: int = 15) -> list:
     """Hit the archive endpoint directly – one request per newsletter."""
-    endpoint = f"{newsletter_url}/api/v1/archive?sort=new&offset=0&limit={limit}"
+    # Substack rejects offset=0 with HTTP 400, so leave offset out entirely.
+    endpoint = f"{newsletter_url}/api/v1/archive?sort=new&limit={limit}"
     resp = requests.get(endpoint, headers=HEADERS, timeout=30)
     sleep(2)
     resp.raise_for_status()
@@ -81,12 +82,17 @@ def fetch_recent_posts_raw(newsletter_url: str, limit: int = 15) -> list:
         pub_url = _resolve_publication_url(resp.url)
         if not pub_url:
             raise RuntimeError(f"Could not find publication URL from {resp.url}")
-        retry_url = f"{pub_url}/api/v1/archive?sort=new&offset=0&limit={limit}"
+        retry_url = f"{pub_url}/api/v1/archive?sort=new&limit={limit}"
         resp = requests.get(retry_url, headers=HEADERS, timeout=30)
         sleep(2)
         resp.raise_for_status()
 
-    return resp.json()
+    # Substack now wraps the list as {"posts": [...]}; it used to be a bare list.
+    data = resp.json()
+    posts = data.get("posts") if isinstance(data, dict) else data
+    if not isinstance(posts, list):
+        raise RuntimeError(f"Unexpected archive response from {resp.url}")
+    return posts
 
 
 def check_substack_for_new_posts(usernames: List[str]) -> List[Dict[str, Any]]:
